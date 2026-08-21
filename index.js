@@ -1,101 +1,79 @@
 // index.js
+// API REST com os destinos e pontos turísticos do Maranhão.
+// Projeto do Desafio V - Trilha Backend (Trilhas Inova Maranhão).
 
 const express = require("express");
-const mongoose = require("mongoose");
 const cors = require("cors");
-const bodyParser = require("body-parser");
-require("dotenv").config();
+const pool = require("./db");
 
 const app = express();
-const port = 3000;
 
-// Middleware
-app.use(cors());
-app.use(bodyParser.json());
+app.use(cors()); // libera o acesso para o frontend, que roda em outro domínio
+app.use(express.json()); // permite ler o corpo das requisições em JSON
 
-// Conectar ao MongoDB Atlas
-mongoose
-  .connect(process.env.MONGO_URI, {})
-  .then(() => console.log("Conectado ao MongoDB Atlas"))
-  .catch((err) => console.error("Erro ao conectar ao MongoDB Atlas:", err));
-
-// Definir o esquema e o modelo para Attractions
-const attractionSchema = new mongoose.Schema({
-  id: Number,
-  name: String,
-  type: String,
-  description: String,
-  tips: String,
-  image_url: String,
-  destination_id: Number,
-  created_at: String,
-  updated_at: String,
-  latitude: Number,
-  longitude: Number,
+// Rota inicial: serve para checar rapidamente se a API está no ar.
+app.get("/", (req, res) => {
+  res.json({
+    status: "ok",
+    mensagem: "API do Desafio V está funcionando",
+    rotas: ["/api/destinations", "/api/attractions?destination_id=1"],
+  });
 });
 
-const Attraction = mongoose.model("Attraction", attractionSchema);
-
-// Definir o esquema e o modelo para Destinations
-const destinationSchema = new mongoose.Schema({
-  id: Number,
-  name: String,
-  description: String,
-  location: String,
-  image_url: String,
-  created_at: String,
-  updated_at: String,
-  latitude: Number,
-  longitude: Number,
-});
-
-const Destination = mongoose.model("Destination", destinationSchema);
-
-// Rotas
+// Retorna todos os destinos cadastrados.
 app.get("/api/destinations", async (req, res) => {
   try {
-    const destinations = await Destination.find({});
-    res.json(destinations);
-  } catch (error) {
-    console.error("Erro ao buscar destinos:", error);
-    res
-      .status(500)
-      .json({ message: "Erro ao buscar destinos", error: error.message });
+    const resultado = await pool.query(
+      "SELECT * FROM destinations ORDER BY id"
+    );
+    res.json(resultado.rows);
+  } catch (erro) {
+    console.error("Erro ao buscar destinos:", erro);
+    res.status(500).json({ message: "Erro ao buscar destinos" });
   }
 });
 
+// Retorna as atrações de um destino específico.
+// Exemplo de uso: /api/attractions?destination_id=1
 app.get("/api/attractions", async (req, res) => {
   const { destination_id } = req.query;
 
+  // Validamos a entrada antes de ir no banco.
+  if (!destination_id) {
+    return res.status(400).json({ message: "destination_id é obrigatório" });
+  }
+
+  const id = parseInt(destination_id, 10);
+  if (isNaN(id)) {
+    return res
+      .status(400)
+      .json({ message: "destination_id deve ser um número válido" });
+  }
+
   try {
-    if (!destination_id) {
-      return res.status(400).json({ message: "destination_id é obrigatório" });
-    }
-
-    // Converta destination_id para um número
-    const destinationIdNum = parseInt(destination_id, 10);
-
-    // Verifique se a conversão foi bem-sucedida
-    if (isNaN(destinationIdNum)) {
-      return res
-        .status(400)
-        .json({ message: "destination_id deve ser um número válido" });
-    }
-
-    // Encontrar as atrações com base no destination_id
-    const attractions = await Attraction.find({
-      destination_id: destinationIdNum,
-    });
-
-    res.json(attractions);
-  } catch (error) {
-    console.error("Erro ao buscar atrações:", error);
-    res
-      .status(500)
-      .json({ message: "Erro ao buscar atrações", error: error.message });
+    // O $1 é um parâmetro: o valor viaja separado do texto da query.
+    // Isso protege contra SQL Injection - nunca montar a query com
+    // concatenação de string vinda do usuário.
+    const resultado = await pool.query(
+      "SELECT * FROM attractions WHERE destination_id = $1 ORDER BY id",
+      [id]
+    );
+    res.json(resultado.rows);
+  } catch (erro) {
+    console.error("Erro ao buscar atrações:", erro);
+    res.status(500).json({ message: "Erro ao buscar atrações" });
   }
 });
 
-app.listen(port, () => {
-  console.log(`Servidor rodando em http://localhost:${port}`);
-});
+// Quando rodamos localmente (npm start), este arquivo é executado direto
+// e aí sim subimos o servidor numa porta.
+// Na Vercel isso não acontece: lá o app é importado por api/index.js e
+// executado como função serverless, sem precisar de app.listen().
+if (require.main === module) {
+  const porta = process.env.PORT || 3000;
+  app.listen(porta, () => {
+    console.log(`Servidor rodando em http://localhost:${porta}`);
+  });
+}
+
+module.exports = app;
